@@ -1,0 +1,17 @@
+@use '@carbon/react';
+
+body {
+  background-color: #f4f4f4;
+}
+
+.report-container {
+  max-width: 1200px;
+  margin: 2rem auto;
+  padding: 1rem;
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+}
