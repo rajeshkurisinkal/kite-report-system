@@ -14,16 +14,26 @@ import {
   Button,
   Tile,
   InlineNotification,
+  Tag,
 } from '@carbon/react';
 import { DocumentPdf, Renew } from '@carbon/icons-react';
 
 const headers = [
-  { key: 'SchoolName', header: 'School Name' },
   { key: 'District', header: 'District' },
-  { key: 'Category', header: 'Category' },
-  { key: 'StudentsCount', header: 'Students' },
-  { key: 'Status', header: 'Status' },
+  { key: 'TotalSchools', header: 'Total Schools' },
+  { key: 'SchoolsRegistered', header: 'Schools Reg.' },
+  { key: 'SchoolPercent', header: 'School %' },
+  { key: 'TotalStudents', header: 'Total Students' },
+  { key: 'StudentsRegistered', header: 'Students Reg.' },
+  { key: 'StudentPercent', header: 'Student %' },
 ];
+
+const getStatusInfo = (pct) => {
+  if (pct >= 80) return { label: 'Excellent', type: 'green' };
+  if (pct >= 60) return { label: 'Good', type: 'blue' };
+  if (pct >= 40) return { label: 'Needs Attention', type: 'magenta' };
+  return { label: 'Critical', type: 'red' };
+};
 
 export default function App() {
   const [rows, setRows] = useState([]);
@@ -49,11 +59,24 @@ export default function App() {
       const res = await fetch(apiUrl);
       const json = await res.json();
       if (json.status === 'success' && Array.isArray(json.data)) {
-        // Ensure every row has a guaranteed unique string id
-        const formatted = json.data.map((item, idx) => ({
-          ...item,
-          id: `${item.ID ?? 'row'}-${idx}`,
-        }));
+        const formatted = json.data.map((item, idx) => {
+          const totSch = Number(item.TotalSchools || 0);
+          const regSch = Number(item.SchoolsRegistered || 0);
+          const totStu = Number(item.TotalStudents || 0);
+          const regStu = Number(item.StudentsRegistered || 0);
+
+          const schoolPctNum = totSch > 0 ? (regSch / totSch) * 100 : 0;
+          const studentPctNum = totStu > 0 ? (regStu / totStu) * 100 : 0;
+
+          return {
+            ...item,
+            id: `${item.ID ?? 'row'}-${idx}`,
+            schoolPctNum,
+            studentPctNum,
+            SchoolPercent: `${schoolPctNum.toFixed(1)}%`,
+            StudentPercent: `${studentPctNum.toFixed(1)}%`,
+          };
+        });
         setRows(formatted);
       } else {
         setNotification({
@@ -74,15 +97,64 @@ export default function App() {
   }, []);
 
   const handleGenerateReport = async () => {
-    const totalStudents = rows.reduce((sum, r) => sum + Number(r.StudentsCount || 0), 0);
-    const completed = rows.filter((r) => r.Status === 'Completed').length;
-    const summaryText = `${completed} of ${rows.length} programs completed across ${totalStudents} students.`;
+    const totalSchools = rows.reduce((sum, r) => sum + Number(r.TotalSchools || 0), 0);
+    const schoolsRegistered = rows.reduce((sum, r) => sum + Number(r.SchoolsRegistered || 0), 0);
+    const totalStudents = rows.reduce((sum, r) => sum + Number(r.TotalStudents || 0), 0);
+    const studentsRegistered = rows.reduce((sum, r) => sum + Number(r.StudentsRegistered || 0), 0);
+
+    const schPct = totalSchools > 0 ? ((schoolsRegistered / totalSchools) * 100).toFixed(1) : '0.0';
+    const stuPct = totalStudents > 0 ? ((studentsRegistered / totalStudents) * 100).toFixed(1) : '0.0';
+
+    // Sort districts by Student Registration % (highest to lowest)
+    const rankedDistricts = [...rows].sort((a, b) => b.studentPctNum - a.studentPctNum);
+    const top4Districts = rankedDistricts.slice(0, 4);
+    const laggingDistricts = rankedDistricts.filter((d) => d.studentPctNum < 60);
+    const bottomDistricts = laggingDistricts.length > 0
+      ? laggingDistricts.slice(-4).reverse()
+      : rankedDistricts.slice(-3).reverse();
+
+    // Build table-wise status list
+    const statusTable = rankedDistricts.map((d, idx) => ({
+      rank: idx + 1,
+      district: d.District,
+      schoolsRegistered: Number(d.SchoolsRegistered || 0),
+      totalSchools: Number(d.TotalSchools || 0),
+      schoolPct: d.SchoolPercent,
+      studentsRegistered: Number(d.StudentsRegistered || 0),
+      totalStudents: Number(d.TotalStudents || 0),
+      studentPct: d.StudentPercent,
+      status: getStatusInfo(d.studentPctNum),
+    }));
+
+    // Build dynamic major actions for betterment
+    const actions = [];
+    if (bottomDistricts.length > 0) {
+      const names = bottomDistricts.map((d) => d.District).join(', ');
+      actions.push(`Prioritize immediate review meetings with District Coordinators and School IT Coordinators in lagging districts: ${names}.`);
+    }
+    const lowSchoolReg = rows.filter((r) => r.schoolPctNum < 70);
+    if (lowSchoolReg.length > 0) {
+      actions.push(`Complete school-level onboarding in ${lowSchoolReg.length} district(s) where school registration is currently below 70%.`);
+    }
+    actions.push(`Conduct targeted student registration drives in schools with registered school status but low student enrollment (<60%).`);
+    actions.push(`Share best practices and workflow checklists from the top-performing district (${top4Districts[0]?.District || 'N/A'}) with remaining districts.`);
+    actions.push(`Schedule a weekly progress check-in via Google Sheets dashboard until overall state student registration crosses 85%.`);
+
+    const summaryText = `Across ${rows.length} districts: ${schoolsRegistered}/${totalSchools} schools (${schPct}%) and ${studentsRegistered}/${totalStudents} students (${stuPct}%) registered for Mukulam. Top district: ${top4Districts[0]?.District || 'N/A'} (${top4Districts[0]?.StudentPercent || '0%'}).`;
 
     const newReport = {
-      totalRecords: rows.length,
+      action: 'saveReport',
+      districtsCount: rows.length,
+      totalSchools,
+      schoolsRegistered,
+      schPct,
       totalStudents,
-      completed,
+      studentsRegistered,
+      stuPct,
       summary: summaryText,
+      top4Districts,
+      statusTable,
+      actions,
       generatedAt: new Date().toLocaleString(),
     };
 
@@ -97,7 +169,7 @@ export default function App() {
       setNotification({
         kind: 'success',
         title: 'Saved',
-        subtitle: 'Report logged to Google Sheets.',
+        subtitle: 'Mukulam report logged to Google Sheets.',
       });
     } catch (err) {
       setNotification({
@@ -125,8 +197,8 @@ export default function App() {
         <DataTable rows={rows} headers={headers} isSortable>
           {({ rows, headers, getTableProps, getHeaderProps, getRowProps, onInputChange }) => (
             <TableContainer
-              title="Program Data Dashboard"
-              description="Live data pulled from Google Sheets."
+              title="Mukulam Programme — District Dashboard"
+              description="Live registration data across 14 districts of Kerala pulled from Google Sheets."
             >
               <TableToolbar>
                 <TableToolbarContent>
@@ -172,23 +244,116 @@ export default function App() {
 
       {report && (
         <Tile style={{ marginTop: '2rem', padding: '2rem', background: '#fff' }}>
-          <h3>Executive Summary Report</h3>
-          <p style={{ color: '#525252', marginBottom: '1rem' }}>
-            Generated on: {report.generatedAt}
-          </p>
-          <p><strong>Total Programs:</strong> {report.totalRecords}</p>
-          <p><strong>Completed Programs:</strong> {report.completed}</p>
-          <p><strong>Total Students Impacted:</strong> {report.totalStudents}</p>
-          <p style={{ marginTop: '0.5rem' }}>{report.summary}</p>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
+            <div>
+              <h3>Mukulam Programme — Executive Summary Report</h3>
+              <p style={{ color: '#525252', marginTop: '0.25rem' }}>
+                Generated on: {report.generatedAt}
+              </p>
+            </div>
+            <Button
+              className="no-print"
+              renderIcon={DocumentPdf}
+              onClick={() => window.print()}
+            >
+              Print / Save as PDF
+            </Button>
+          </div>
 
-          <Button
-            className="no-print"
-            style={{ marginTop: '1.5rem' }}
-            renderIcon={DocumentPdf}
-            onClick={() => window.print()}
-          >
-            Print / Save as PDF
-          </Button>
+          {/* 1. Overall Summary Table */}
+          <h4 style={{ marginTop: '1.75rem', marginBottom: '0.75rem' }}>1. Statewide Overview</h4>
+          <Table size="sm">
+            <TableHead>
+              <TableRow>
+                <TableHeader>Metric</TableHeader>
+                <TableHeader>Registered</TableHeader>
+                <TableHeader>Total</TableHeader>
+                <TableHeader>Percentage</TableHeader>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              <TableRow>
+                <TableCell><strong>Districts Reported</strong></TableCell>
+                <TableCell>{report.districtsCount}</TableCell>
+                <TableCell>14</TableCell>
+                <TableCell>{((report.districtsCount / 14) * 100).toFixed(1)}%</TableCell>
+              </TableRow>
+              <TableRow>
+                <TableCell><strong>Schools</strong></TableCell>
+                <TableCell>{report.schoolsRegistered}</TableCell>
+                <TableCell>{report.totalSchools}</TableCell>
+                <TableCell>{report.schPct}%</TableCell>
+              </TableRow>
+              <TableRow>
+                <TableCell><strong>Students</strong></TableCell>
+                <TableCell>{report.studentsRegistered}</TableCell>
+                <TableCell>{report.totalStudents}</TableCell>
+                <TableCell>{report.stuPct}%</TableCell>
+              </TableRow>
+            </TableBody>
+          </Table>
+
+          {/* 2. Top 4 Districts */}
+          <h4 style={{ marginTop: '2rem', marginBottom: '0.75rem' }}>2. Top 4 Performing Districts</h4>
+          <Table size="sm">
+            <TableHead>
+              <TableRow>
+                <TableHeader>Rank</TableHeader>
+                <TableHeader>District</TableHeader>
+                <TableHeader>Schools Reg. (%)</TableHeader>
+                <TableHeader>Students Reg. (%)</TableHeader>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {report.top4Districts.map((d, idx) => (
+                <TableRow key={d.id}>
+                  <TableCell>#{idx + 1}</TableCell>
+                  <TableCell><strong>{d.District}</strong></TableCell>
+                  <TableCell>{d.SchoolsRegistered} / {d.TotalSchools} ({d.SchoolPercent})</TableCell>
+                  <TableCell>{d.StudentsRegistered} / {d.TotalStudents} ({d.StudentPercent})</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+
+          {/* 3. District-wise Status Table */}
+          <h4 style={{ marginTop: '2rem', marginBottom: '0.75rem' }}>3. District-wise Registration Status</h4>
+          <Table size="sm">
+            <TableHead>
+              <TableRow>
+                <TableHeader>Rank</TableHeader>
+                <TableHeader>District</TableHeader>
+                <TableHeader>Schools Reg.</TableHeader>
+                <TableHeader>School %</TableHeader>
+                <TableHeader>Students Reg.</TableHeader>
+                <TableHeader>Student %</TableHeader>
+                <TableHeader>Status</TableHeader>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {report.statusTable.map((item) => (
+                <TableRow key={item.district}>
+                  <TableCell>{item.rank}</TableCell>
+                  <TableCell>{item.district}</TableCell>
+                  <TableCell>{item.schoolsRegistered} / {item.totalSchools}</TableCell>
+                  <TableCell>{item.schoolPct}</TableCell>
+                  <TableCell>{item.studentsRegistered} / {item.totalStudents}</TableCell>
+                  <TableCell>{item.studentPct}</TableCell>
+                  <TableCell>
+                    <Tag type={item.status.type} size="sm">{item.status.label}</Tag>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+
+          {/* 4. Major Actions for Betterment */}
+          <h4 style={{ marginTop: '2rem', marginBottom: '0.75rem' }}>4. Major Actions for Betterment</h4>
+          <ol style={{ paddingLeft: '1.25rem', lineHeight: '1.7' }}>
+            {report.actions.map((act, idx) => (
+              <li key={idx} style={{ marginBottom: '0.5rem' }}>{act}</li>
+            ))}
+          </ol>
         </Tile>
       )}
     </div>
