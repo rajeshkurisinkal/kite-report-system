@@ -13,7 +13,7 @@ import {
   TableToolbarSearch,
   Button,
   Tile,
-  InlineNotification
+  InlineNotification,
 } from '@carbon/react';
 import { DocumentPdf, Renew } from '@carbon/icons-react';
 
@@ -34,17 +34,33 @@ export default function App() {
   const apiUrl = import.meta.env.VITE_APPS_SCRIPT_URL;
 
   const fetchData = async () => {
+    if (!apiUrl) {
+      setNotification({
+        kind: 'error',
+        title: 'Missing API URL',
+        subtitle: 'VITE_APPS_SCRIPT_URL is not set in frontend/.env. Add it and restart npm run dev.',
+      });
+      setLoading(false);
+      return;
+    }
+
     setLoading(true);
     try {
       const res = await fetch(apiUrl);
       const json = await res.json();
-      if (json.status === 'success') {
-        // Carbon DataTable requires every row to have a string 'id'
+      if (json.status === 'success' && Array.isArray(json.data)) {
+        // Ensure every row has a guaranteed unique string id
         const formatted = json.data.map((item, idx) => ({
           ...item,
-          id: String(item.ID || idx + 1),
+          id: `${item.ID ?? 'row'}-${idx}`,
         }));
         setRows(formatted);
+      } else {
+        setNotification({
+          kind: 'error',
+          title: 'Data Error',
+          subtitle: json.message || 'Unexpected response format from Google Sheets.',
+        });
       }
     } catch (err) {
       setNotification({ kind: 'error', title: 'Fetch Error', subtitle: err.message });
@@ -72,16 +88,23 @@ export default function App() {
 
     setReport(newReport);
 
-    // Save report log back to Google Sheets (text/plain avoids CORS preflight)
     try {
       await fetch(apiUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: JSON.stringify(newReport),
       });
-      setNotification({ kind: 'success', title: 'Saved', subtitle: 'Report logged to Google Sheets.' });
+      setNotification({
+        kind: 'success',
+        title: 'Saved',
+        subtitle: 'Report logged to Google Sheets.',
+      });
     } catch (err) {
-      console.error('Failed to log report:', err);
+      setNotification({
+        kind: 'error',
+        title: 'Save Failed',
+        subtitle: err.message,
+      });
     }
   };
 
@@ -119,21 +142,27 @@ export default function App() {
               <Table {...getTableProps()}>
                 <TableHead>
                   <TableRow>
-                    {headers.map((header) => (
-                      <TableHeader {...getHeaderProps({ header })} key={header.key}>
-                        {header.header}
-                      </TableHeader>
-                    ))}
+                    {headers.map((header) => {
+                      const { key, ...headerProps } = getHeaderProps({ header });
+                      return (
+                        <TableHeader key={key} {...headerProps}>
+                          {header.header}
+                        </TableHeader>
+                      );
+                    })}
                   </TableRow>
                 </TableHead>
                 <TableBody>
-                  {rows.map((row) => (
-                    <TableRow {...getRowProps({ row })} key={row.id}>
-                      {row.cells.map((cell) => (
-                        <TableCell key={cell.id}>{cell.value}</TableCell>
-                      ))}
-                    </TableRow>
-                  ))}
+                  {rows.map((row) => {
+                    const { key, ...rowProps } = getRowProps({ row });
+                    return (
+                      <TableRow key={key} {...rowProps}>
+                        {row.cells.map((cell) => (
+                          <TableCell key={cell.id}>{cell.value}</TableCell>
+                        ))}
+                      </TableRow>
+                    );
+                  })}
                 </TableBody>
               </Table>
             </TableContainer>
